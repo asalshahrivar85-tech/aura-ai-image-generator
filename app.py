@@ -1,4 +1,53 @@
 import streamlit as st
+import requests
+import os
+import base64
+
+
+# ---------- IMAGE GENERATION FUNCTION ----------
+def generate_image(prompt):
+    account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+    api_token = os.getenv("CLOUDFLARE_API_TOKEN")
+    model_id = os.getenv(
+        "CLOUDFLARE_MODEL_ID",
+        "@cf/black-forest-labs/flux-2-klein-4b"
+    )
+
+    if not account_id or not api_token:
+        raise ValueError("تنظیمات Cloudflare کامل نیست.")
+
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/"
+        f"{account_id}/ai/run/{model_id}"
+    )
+
+    headers = {
+        "Authorization": f"Bearer {api_token}"
+    }
+
+    files = {
+        "prompt": (None, prompt),
+        "width": (None, "1024"),
+        "height": (None, "768"),
+    }
+
+    response = requests.post(
+        url,
+        headers=headers,
+        files=files,
+        timeout=120
+    )
+
+    response.raise_for_status()
+    data = response.json()
+
+    if not data.get("success"):
+        raise RuntimeError("تولید تصویر در Cloudflare ناموفق بود.")
+
+    image_data = data["result"]["image"]
+    return base64.b64decode(image_data)
+
+# ---------- PAGE CONFIGURATION ----------
 
 st.set_page_config(
     page_title="AURA | AI Image Generator",
@@ -6,6 +55,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+
+# ---------- SESSION STATE ----------
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -15,6 +67,15 @@ if "page" not in st.session_state:
 
 if "selected_idea" not in st.session_state:
     st.session_state.selected_idea = ""
+
+if "image_prompt" not in st.session_state:
+    st.session_state.image_prompt = ""
+
+if "generated_image" not in st.session_state:
+    st.session_state.generated_image = None
+
+
+# ---------- CUSTOM STYLE ----------
 
 st.markdown("""
 <style>
@@ -125,6 +186,7 @@ input::placeholder, textarea::placeholder {
 [data-testid="stChatInput"] textarea {
     color: #ffffff !important;
     -webkit-text-fill-color: #ffffff !important;
+
 }
 
 [data-testid="stChatMessage"] {
@@ -214,13 +276,19 @@ hr {
     color: #aaa0bd !important;
     font-size: 13px;
 }
-
 </style>
 """, unsafe_allow_html=True)
+
+
 # ---------- SIDEBAR ----------
 
 with st.sidebar:
-    st.markdown('<div class="aura-brand">AURA</div>', unsafe_allow_html=True)
+
+    st.markdown(
+        '<div class="aura-brand">AURA</div>',
+        unsafe_allow_html=True
+    )
+
     st.markdown(
         '<div class="aura-subtitle">AI IMAGE GENERATOR</div>',
         unsafe_allow_html=True
@@ -232,6 +300,8 @@ with st.sidebar:
         st.session_state.page = "home"
         st.session_state.messages = []
         st.session_state.selected_idea = ""
+        st.session_state.image_prompt = ""
+        st.session_state.generated_image = None
         st.rerun()
 
     st.markdown("### گفت‌وگوها")
@@ -292,7 +362,9 @@ if st.session_state.page == "home":
     ]
 
     for col, idea in zip([col1, col2, col3], ideas):
+
         with col:
+
             st.markdown(f"""
             <div class="idea-card">
                 <div style="font-size:27px;">{idea[0]}</div>
@@ -305,7 +377,8 @@ if st.session_state.page == "home":
 
             if st.button(
                 "استفاده از ایده",
-                key="idea_" + idea[1],
+
+key="idea_" + idea[1],
                 use_container_width=True
             ):
                 st.session_state.selected_idea = idea[2]
@@ -319,6 +392,7 @@ if st.session_state.page == "home":
     )
 
     with st.form("prompt_form"):
+
         prompt = st.text_area(
             "توصیف تصویر",
             value=st.session_state.selected_idea,
@@ -332,19 +406,35 @@ if st.session_state.page == "home":
             use_container_width=True
         )
 
-        if submitted:
-            if prompt.strip():
+      if submitted:
+
+    if prompt.strip():
+
+        clean_prompt = prompt.strip()
+        st.session_state.image_prompt = clean_prompt
+
+        try:
+            with st.spinner("AURA در حال ساخت تصویر است..."):
+
+                image = generate_image(clean_prompt)
+
+                st.session_state.generated_image = image
+
                 st.session_state.messages.append({
                     "role": "user",
-                    "content": prompt.strip()
+                    "content": clean_prompt
                 })
+
                 st.session_state.page = "chat"
                 st.session_state.selected_idea = ""
-                st.rerun()
-            else:
-                st.warning("اول ایده یا توضیحت رو بنویس.")
 
+            st.rerun()
 
+        except Exception as e:
+            st.error(f"ساخت تصویر ناموفق بود: {e}")
+
+    else:
+        st.warning("اول ایده یا توضیحت رو بنویس.")
 # ---------- CHAT PAGE ----------
 
 elif st.session_state.page == "chat":
@@ -359,16 +449,37 @@ elif st.session_state.page == "chat":
         unsafe_allow_html=True
     )
 
+    if st.session_state.image_prompt:
+        st.write("ایده شما:", st.session_state.image_prompt)
+
     for message in st.session_state.messages:
+
         with st.chat_message(message["role"]):
             st.write(message["content"])
 
+    if st.session_state.generated_image:
+
+        st.image(
+            st.session_state.generated_image,
+            caption="تصویر ساخته‌شده توسط AURA"
+        )
+
+        st.download_button(
+            "دانلود تصویر",
+            data=st.session_state.generated_image,
+            file_name="AURA.png",
+            mime="image/png"
+        )
+
     user_prompt = st.chat_input("ایده‌ات رو اینجا بنویس...")
+
     if user_prompt:
+
         st.session_state.messages.append({
             "role": "user",
             "content": user_prompt
         })
+
         st.rerun()
 
     st.info(
