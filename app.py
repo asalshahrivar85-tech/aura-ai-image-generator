@@ -2,8 +2,8 @@ import streamlit as st
 import requests
 import os
 import base64
-
-
+from dotenv import load_dotenv
+load_dotenv()
 # ---------- IMAGE GENERATION FUNCTION ----------
 def generate_image(prompt):
     account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID")
@@ -406,35 +406,30 @@ key="idea_" + idea[1],
             use_container_width=True
         )
 
-      if submitted:
+    if submitted:
+        if prompt.strip():
+            clean_prompt = prompt.strip()
+            st.session_state.image_prompt = clean_prompt
 
-    if prompt.strip():
+            try:
+                with st.spinner("AURA در حال ساخت تصویر است..."):
+                    image = generate_image(clean_prompt)
+                    st.session_state.generated_image = image
 
-        clean_prompt = prompt.strip()
-        st.session_state.image_prompt = clean_prompt
+                    st.session_state.messages.append({
+                        "role": "user",
+                        "content": clean_prompt
+                    })
 
-        try:
-            with st.spinner("AURA در حال ساخت تصویر است..."):
+                    st.session_state.page = "chat"
+                    st.session_state.selected_idea = ""
 
-                image = generate_image(clean_prompt)
+                st.rerun()
 
-                st.session_state.generated_image = image
-
-                st.session_state.messages.append({
-                    "role": "user",
-                    "content": clean_prompt
-                })
-
-                st.session_state.page = "chat"
-                st.session_state.selected_idea = ""
-
-            st.rerun()
-
-        except Exception as e:
-            st.error(f"ساخت تصویر ناموفق بود: {e}")
-
-    else:
-        st.warning("اول ایده یا توضیحت رو بنویس.")
+            except Exception as e:
+                st.error(f"ساخت تصویر ناموفق بود: {e}")
+        else:
+            st.warning("اول ایده یا توضیحت رو بنویس.")
 # ---------- CHAT PAGE ----------
 
 elif st.session_state.page == "chat":
